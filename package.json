@@ -1,0 +1,24 @@
+{
+  "name": "ll-control-unit",
+  "version": "1.0.0",
+  "description": "Lagos Life Control Unit: several Lagos Life accounts in one browser (chat, jobs, AI, payments)",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "import-ll-auto": "node scripts/import-ll-auto.js",
+    "check": "node scripts/check.js"
+  },
+  "engines": {
+    "node": ">=20.12"
+  },
+  "dependencies": {
+    "@google/genai": "^3.0.0",
+    "express": "^4.22.3",
+    "imapflow": "^2.12.2",
+    "mailparser": "^3.15.1",
+    "pg": "^8.23.1",
+    "ws": "^8.23.1"
+  }
+}

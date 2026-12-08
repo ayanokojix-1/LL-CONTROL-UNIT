@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#5b21b6">
+<title>LLCU</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237c3aed'/%3E%3Ctext x='16' y='21' font-family='Arial' font-weight='bold' font-size='13' fill='white' text-anchor='middle'%3ELL%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script src="theme.js"></script>
+</head>
+<body>
+
+<!-- ============ website login ============ -->
+<section id="login" class="login" hidden>
+  <form class="login-card" id="loginForm">
+    <div class="brand-row"><div class="logo">LL</div><div><h1>Lagos Life Control Unit</h1><p class="muted">Enter the LLCU password</p></div></div>
+    <div class="banner bad" id="loginErr" hidden></div>
+    <label for="loginPass">Password</label>
+    <input id="loginPass" type="password" autocomplete="current-password" required autofocus>
+    <button class="btn primary block" type="submit">Log in</button>
+  </form>
+</section>
+
+<!-- ============ app ============ -->
+<section id="app" class="app" hidden>
+  <aside id="sidebar" class="sidebar">
+    <div class="side-head">
+      <div class="logo">LL</div>
+      <div class="side-title"><b>LLCU</b><span class="muted" id="aiStatus">AI is off</span></div>
+      <button class="icon-btn only-mobile" id="closeSidebar" title="Close" aria-label="Close menu"><span data-icon="x"></span></button>
+    </div>
+    <div class="side-label">Accounts</div>
+    <nav id="accountList" class="account-list"></nav>
+    <button class="btn ghost block add-acct" id="addAccountBtn"><span data-icon="plus"></span>Add account</button>
+    <div class="side-foot">
+      <button class="side-link" id="exitSplitBtn" hidden><span data-icon="square"></span>Exit split view</button>
+      <button class="side-link" id="settingsBtn"><span data-icon="sliders"></span>Settings</button>
+      <button class="side-link" id="logoutBtn"><span data-icon="logout"></span>Log out</button>
+      <div class="live off" id="liveStatus">Connecting…</div>
+    </div>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+
+  <main id="panes" class="panes">
+    <div class="empty-state" id="noAccounts" hidden>
+      <div class="empty-art"><span data-icon="users" data-size="34"></span></div>
+      <h2>Add your first Lagos Life account</h2>
+      <p class="muted">Log in with the account's Lagos Life username and password. The password is only used to log in and is never saved.</p>
+      <button class="btn primary" id="addFirstBtn"><span data-icon="plus"></span>Add account</button>
+    </div>
+  </main>
+</section>
+
+<!-- popup menu for an account's ⋮ button -->
+<div id="menu" class="menu" hidden></div>
+
+<!-- dialogs are built by app.js inside this element -->
+<div id="modal" class="modal" hidden></div>
+
+<div id="toasts" class="toasts"></div>
+
+<script src="app.js" type="module"></script>
+</body>
+</html>
