@@ -95,6 +95,7 @@ label { display: block; font-size: 12.5px; font-weight: 600; color: var(--mute);
 .pill.ok { background: var(--greenbg); color: var(--green); }
 .pill.bad { background: var(--redbg); color: var(--red); }
 .pill.grey { background: var(--greybg); color: var(--mute); }
+.pill.balance { font-variant-numeric: tabular-nums; }
 .pill.dot::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--p600); color: #fff; font-size: 11px; font-weight: 700; display: inline-grid; place-items: center; flex: none; }
 .badge.warn { background: #d97706; }

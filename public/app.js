@@ -170,6 +170,16 @@ function naira(amount) {
     }
     return `₦${amount}`;
 }
+// An account's coin balance, short ("₦2.69T", rounded DOWN so it never shows more than there is),
+// and in full for the tooltip ("₦2,694,007,577,202 · updated 14:05").
+function balanceShort(amount) {
+    for (const [suffix, size] of [["T", 1e12], ["B", 1e9], ["M", 1e6], ["K", 1e3]]) {
+        if (amount >= size) return `₦${Math.floor((amount / size) * 100) / 100}${suffix}`;
+    }
+    return `₦${amount}`;
+}
+const balanceFull = (acc) =>
+    `Balance: ₦${acc.balance.toLocaleString("en-NG")} · updated ${new Date(acc.balanceAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
 const sizeLabel = (b) => (b >= 1000 ? `${b / 1000}T` : `${b}b`);
 
 // "50b" -> 50_000_000_000 (same rules as the server's parseAmount), or null.
@@ -572,7 +582,7 @@ function renderSidebar() {
             const unread = unreadFor(acc.id);
             // The dot on the avatar: green = AI on, grey = AI off, red = logged out.
             const dot = acc.loggedOut ? "st-out" : acc.aiActive ? "st-on" : "st-off";
-            const sub = acc.loggedOut ? "Logged out" : [acc.aiActive ? "AI on" : "AI off", acc.jobsRunning ? "jobs running" : null, shown.length > 1 && shown.includes(acc.id) ? "in split view" : null].filter(Boolean).join(" · ");
+            const sub = acc.loggedOut ? "Logged out" : [acc.balance != null ? balanceShort(acc.balance) : null, acc.aiActive ? "AI on" : "AI off", acc.jobsRunning ? "jobs running" : null, shown.length > 1 && shown.includes(acc.id) ? "in split view" : null].filter(Boolean).join(" · ");
             const more = h("button", { class: "icon-btn more", title: "More", "aria-label": `More for ${acc.username}` }, icon("more"));
             more.addEventListener("click", (e) => {
                 e.stopPropagation();
@@ -709,6 +719,7 @@ class Pane {
                     isMuted(acc.id) ? h("span", { class: "muted-ic", title: "Notifications muted on this device" }, icon("bellOff", 14)) : null,
                 ),
                 acc.loggedOut ? h("span", { class: "pill bad dot", text: "Logged out" }) : h("span", { class: `pill dot ${acc.aiActive ? "ok" : "grey"}`, text: acc.aiActive ? "AI on" : "AI off" }),
+                acc.balance != null ? h("span", { class: "pill balance", title: balanceFull(acc) }, icon("wallet", 13), balanceShort(acc.balance)) : null,
                 h("div", { class: "spacer" }),
                 phone ? null : h("div", { class: "tabs" }, tabButtons), // big screens: tabs in the header
                 more,
