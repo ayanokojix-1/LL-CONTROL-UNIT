@@ -295,6 +295,19 @@ app.post(
     }),
 );
 
+// The "Block" button in a chat (the page asks "are you sure?" first).
+app.post(
+    "/api/accounts/:id/chat/:peer/block",
+    handle(async (req) => {
+        const acc = account(req);
+        const peer = String(req.params.peer);
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(peer)) throw new Error("That chat can't be blocked");
+        if (acc.isOwnAccount(peer)) throw new Error("That's one of your own LLCU accounts");
+        await acc.chat.blockPerson(peer, String(req.body?.username ?? "").trim() || peer);
+        return { ok: true };
+    }),
+);
+
 // Manual "Send coins".
 app.post(
     "/api/accounts/:id/chat/:peer/coins",

@@ -50,6 +50,7 @@ const ICONS = {
     play: "M7 4.5v15l12-7.5z",
     pause: "M8 5v14M16 5v14",
     stop: "M7 7h10v10H7z",
+    block: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM4.9 4.9l14.2 14.2",
     wallet: "M20 12V8H6a2 2 0 0 1 0-4h12v4M4 6v12a2 2 0 0 0 2 2h14v-4M18 12a2 2 0 0 0 0 4h4v-4z",
     chat: "M21 11.5a8.4 8.4 0 0 1-9 8.4 8.6 8.6 0 0 1-3.8-.9L3 21l1.9-5.2A8.4 8.4 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5z",
     jobs: "M4 7h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16",
@@ -939,7 +940,14 @@ class Pane {
             h("button", { class: "icon-btn back", title: "Back", "aria-label": "Back to chats", onclick: () => this.closeChat() }, icon("back", 20)),
             avatar(this.peerName, thread?.online ? "online" : ""),
             h("div", { class: "who" }, h("b", { text: this.peerName }), h("span", { class: thread?.online ? "on" : "", text: sub })),
-            h("div", { class: "cv-actions" }, pill, aiBtn, btn("", "wallet", "Send coins", () => sendCoinsDialog(this), { disabled: acc?.loggedOut || blocked })),
+            h(
+                "div",
+                { class: "cv-actions" },
+                pill,
+                aiBtn,
+                btn("", "wallet", "Send coins", () => sendCoinsDialog(this), { disabled: acc?.loggedOut || blocked }),
+                btn("danger", "block", "Block", () => blockDialog(this), { disabled: acc?.loggedOut }),
+            ),
         );
         this.cvBanner.replaceChildren(
             blocked
@@ -1531,6 +1539,33 @@ function removeAccountDialog(acc) {
                     savePrefs();
                     await refreshState();
                     toast(`${acc.username} removed`);
+                },
+            },
+        ],
+    });
+}
+
+// The "Block" button in a chat: asks once, then blocks them in Lagos Life and takes the chat off the list.
+function blockDialog(pane) {
+    const peer = pane.peer;
+    const name = pane.peerName; // kept: the pane forgets it once the chat closes
+    const lead = pane.chatInfo?.lead;
+    const owed = lead?.stage === "sending_rest" ? " Coins still owed to them for an order will NOT be sent." : "";
+    openDialog({
+        title: `Block ${name}?`,
+        sub: `From ${pane.acc.username}. They can't message this account any more, their chat leaves the list, and the AI never writes to them again.${owed} You can unblock them in the game.`,
+        actions: [
+            { label: "Cancel", onClick: (close) => close() },
+            {
+                label: "Block",
+                kind: "danger",
+                onClick: async (close) => {
+                    await api(`/accounts/${pane.id}/chat/${encodeURIComponent(peer)}/block`, { method: "POST", body: { username: name } });
+                    close();
+                    S.threads[pane.id] = (S.threads[pane.id] ?? []).filter((t) => t.id !== peer);
+                    if (pane.peer === peer) pane.closeChat();
+                    else pane.renderThreads();
+                    toast(`${name} blocked`);
                 },
             },
         ],
