@@ -158,12 +158,23 @@ const clock = (at) => {
     return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+// Calendar yesterday (not "24h ago", which is off by an hour around clock changes).
+const isYesterday = (at) => {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    return sameDay(at, d);
+};
 const dayLabel = (at) => {
     if (sameDay(at, Date.now())) return "Today";
-    if (sameDay(at, Date.now() - 86_400_000)) return "Yesterday";
+    if (isYesterday(at)) return "Yesterday";
     return new Date(at).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 };
-const shortTime = (at) => (!at ? "" : sameDay(at, Date.now()) ? clock(at) : new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short" }));
+const shortTime = (at) => {
+    if (!at) return "";
+    if (sameDay(at, Date.now())) return clock(at);
+    if (isYesterday(at)) return "Yesterday";
+    return new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+};
 
 // 10_000_000 -> "₦10M", 50_000_000_000 -> "₦50B"
 function naira(amount) {
@@ -1771,10 +1782,18 @@ function sendCoinsDialog(pane) {
         if (confirmBtn) confirmBtn.textContent = n ? `Send ${naira(n)}` : "Send";
     };
     amount.addEventListener("input", update);
+    // Quick amounts: tap one to fill the box.
+    const quick = h(
+        "div",
+        { class: "filters", style: "margin-top:8px" },
+        ["100b", "200b", "500b", "1T", "10b", "1b"].map((v) =>
+            h("button", { type: "button", class: "filter", text: v.toUpperCase(), onclick: () => ((amount.value = v), update()) }),
+        ),
+    );
     openDialog({
         title: `Send coins to ${pane.peerName}`,
         sub: `From ${acc.username}. This can't be undone.`,
-        body: [field("Amount", amount), h("div", { style: "margin-top:10px" }, preview)],
+        body: [field("Amount", amount), quick, h("div", { style: "margin-top:10px" }, preview)],
         actions: [
             { label: "Cancel", onClick: (close) => close() },
             {
