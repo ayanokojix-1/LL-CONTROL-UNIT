@@ -893,6 +893,13 @@ class Pane {
 
     openChat(peer, username) {
         if (this.tab !== "chats") this.setTab("chats");
+        // Already open (e.g. tapping a pop-up for this same chat): don't rebuild it, which would
+        // jump to the first message and drop what you're typing.
+        if (peer === this.peer && this.msgsEl?.isConnected) {
+            this.msgsEl.scrollTo({ top: this.msgsEl.scrollHeight, behavior: "smooth" });
+            if (!this.input.disabled) this.input.focus();
+            return;
+        }
         this.peer = peer;
         this.peerName = username;
         this.messages = [];
@@ -1044,6 +1051,7 @@ class Pane {
         }
         const box = this.msgsEl;
         const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+        const keepTop = box.scrollTop; // emptying the box below resets it to the top
         const nodes = [];
         let lastDay = null;
         let prev = null; // the message bubble before this one (null after a day label or a note)
@@ -1122,7 +1130,7 @@ class Pane {
         }
         if (!nodes.length) nodes.push(h("div", { class: "list-note", text: this.chatInfo ? "No messages yet. Say hi 👋🏾" : "Loading…" }));
         box.replaceChildren(...nodes);
-        if (toEnd || nearBottom) box.scrollTop = box.scrollHeight;
+        box.scrollTop = toEnd || nearBottom ? box.scrollHeight : keepTop;
         this.syncJump();
     }
 
