@@ -388,3 +388,23 @@ label { display: block; font-size: 12.5px; font-weight: 600; color: var(--mute);
   .dialog-foot { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ---- deleted / edited messages, select mode ---- */
+.m.deleted { background: transparent; color: var(--mute); border: 1px dashed var(--line); box-shadow: none; font-style: italic; }
+.m.deleted .del-text { display: inline-flex; align-items: center; gap: 5px; margin-right: 6px; }
+.m.deleted small { color: var(--mute); }
+.edited { margin-right: 4px; font-style: italic; opacity: .85; }
+.mrow.selectable { cursor: pointer; position: relative; }
+.mrow.selectable .mreply { display: none; }
+.mrow.selectable .m { outline: 2px solid transparent; outline-offset: 2px; transition: outline-color .12s, opacity .12s; }
+.mrow.selectable:not(.selected) .m { opacity: .7; }
+.mrow.selected .m { outline-color: var(--p600); opacity: 1; }
+.mrow.selectable::before { content: ""; flex: none; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--mute); box-sizing: border-box; }
+.mrow.selected::before { border-color: var(--p600); background: var(--p600) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12l5 5L20 7'/%3E%3C/svg%3E") center / 12px no-repeat; }
+.selectbar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
+.selectbar .sel-count { flex: 1; font-weight: 600; color: var(--ink); }
+
+/* ---- sidebar: start / stop jobs on every account ---- */
+.jobs-all { display: flex; gap: 6px; padding: 2px 4px 8px; flex-wrap: wrap; }
+.jobs-all .btn { flex: 1; justify-content: center; white-space: nowrap; }
+.jobs-all .btn:disabled { opacity: .45; cursor: not-allowed; }

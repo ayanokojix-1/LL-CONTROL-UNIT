@@ -249,7 +249,7 @@ app.get(
         const lead = acc.leads.get(peer);
         const transfer = acc.transfers.get(peer) ?? null;
         return {
-            messages: messages.map(slimMessage).sort((a, b) => a.at - b.at),
+            messages: acc.applyMarks(peer, messages.map(slimMessage).sort((a, b) => a.at - b.at)),
             blocked: acc.client.isBlocked(peer),
             lead: lead ? { stage: lead.stage, note: lead.note, aiPaused: lead.aiPaused, package: lead.package ?? null } : null,
             transfer,
@@ -295,6 +295,33 @@ app.post(
     }),
 );
 
+// Deleting your own messages (one, or several selected at once). Lagos Life message ids are short hex strings.
+const MESSAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+app.post(
+    "/api/accounts/:id/chat/:peer/delete",
+    handle(async (req) => {
+        const ids = req.body?.ids;
+        if (!Array.isArray(ids) || !ids.length) throw new Error("Pick a message to delete");
+        if (ids.length > 50) throw new Error("Delete at most 50 messages at a time");
+        if (!ids.every((id) => typeof id === "string" && MESSAGE_ID.test(id))) throw new Error("Bad message id");
+        return { ok: true, ...(await account(req).deleteMessages(req.params.peer, [...new Set(ids)])) };
+    }),
+);
+
+// Editing one of your own messages.
+app.post(
+    "/api/accounts/:id/chat/:peer/edit",
+    handle(async (req) => {
+        const id = String(req.body?.id ?? "");
+        const body = String(req.body?.body ?? "").trim();
+        if (!MESSAGE_ID.test(id)) throw new Error("Bad message id");
+        if (!body) throw new Error("Type the new text (or delete the message instead)");
+        if (body.length > 2000) throw new Error("That message is too long");
+        await account(req).editMessage(req.params.peer, id, body);
+        return { ok: true };
+    }),
+);
+
 // The "Block" button in a chat (the page asks "are you sure?" first).
 app.post(
     "/api/accounts/:id/chat/:peer/block",
@@ -330,6 +357,24 @@ app.get(
 );
 
 // ---- jobs ----
+
+// The sidebar's "Start all jobs" / "Stop all jobs": every logged-in account at once.
+app.post(
+    "/api/jobs/start-all",
+    handle(() => {
+        const started = registry.all().filter((acc) => !acc.doc.loggedOut && !(acc.jobs.running && !acc.jobs.stopping));
+        for (const acc of started) acc.jobs.start();
+        return { ok: true, started: started.length };
+    }),
+);
+app.post(
+    "/api/jobs/stop-all",
+    handle(() => {
+        const stopped = registry.all().filter((acc) => acc.jobs.running && !acc.jobs.stopping);
+        for (const acc of stopped) acc.jobs.stop();
+        return { ok: true, stopped: stopped.length };
+    }),
+);
 
 app.get("/api/accounts/:id/jobs", handle((req) => ({ ...account(req).jobs.status(), logs: account(req).logs.slice(-150) })));
 app.post("/api/accounts/:id/jobs/settings", handle((req) => ({ ok: true, settings: account(req).jobs.saveSettings(req.body ?? {}) })));

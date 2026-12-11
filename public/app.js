@@ -50,6 +50,8 @@ const ICONS = {
     play: "M7 4.5v15l12-7.5z",
     pause: "M8 5v14M16 5v14",
     stop: "M7 7h10v10H7z",
+    edit: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z",
+    select: "M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11",
     block: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM4.9 4.9l14.2 14.2",
     wallet: "M20 12V8H6a2 2 0 0 1 0-4h12v4M4 6v12a2 2 0 0 0 2 2h14v-4M18 12a2 2 0 0 0 0 4h4v-4z",
     chat: "M21 11.5a8.4 8.4 0 0 1-9 8.4 8.6 8.6 0 0 1-3.8-.9L3 21l1.9-5.2A8.4 8.4 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5z",
@@ -447,6 +449,18 @@ function bindChrome() {
     $("#addAccountBtn").onclick = () => addAccountDialog();
     $("#addFirstBtn").onclick = () => addAccountDialog();
     $("#settingsBtn").onclick = () => settingsDialog();
+    // Start / stop jobs on every account at once. Greyed out when there's nothing to start / stop.
+    const allJobs = (what) => async (e) => {
+        const button = e.currentTarget;
+        await busy(button, async () => {
+            const r = await api(`/jobs/${what}-all`, { method: "POST" });
+            const n = what === "start" ? r.started : r.stopped;
+            toast(`${what === "start" ? "Started" : "Stopped"} jobs on ${n} account${n === 1 ? "" : "s"}`);
+        });
+        await refreshState().catch(() => {}); // after busy() re-enabled it: this sets the real greyed-out state
+    };
+    $("#startAllJobs").onclick = allJobs("start");
+    $("#stopAllJobs").onclick = allJobs("stop");
     $("#exitSplitBtn").onclick = () => setSplit(false);
     $("#logoutBtn").onclick = async () => {
         await api("/logout", { method: "POST" }).catch(() => {});
@@ -454,7 +468,14 @@ function bindChrome() {
     };
     $("#closeSidebar").onclick = () => toggleSidebar(false);
     $("#scrim").onclick = () => toggleSidebar(false);
-    window.addEventListener("resize", () => renderLayout());
+    // Phones fire "resize" when the on-screen keyboard opens/closes, so only re-lay-out when
+    // the screen actually crosses the phone/big-screen line.
+    let wasBig = bigScreen();
+    window.addEventListener("resize", () => {
+        if (bigScreen() === wasBig) return;
+        wasBig = bigScreen();
+        renderLayout();
+    });
     // Browsers only allow sound after the first click/tap on the page.
     document.addEventListener("pointerdown", unlockSound, { once: true });
 }
@@ -492,11 +513,16 @@ function renderLayout() {
         pane.el.remove(); // off screen: stop its polling (it restarts when shown again)
         pane.stopTimers();
     }
+    let prev = null;
     for (const id of ids) {
         let pane = panes.get(id);
         if (!pane) panes.set(id, (pane = new Pane(id)));
         const wasShown = pane.el.isConnected;
-        box.append(pane.el); // also puts them in the right order
+        // Only move a pane that's out of place: re-inserting one that's already there blurs
+        // whatever is focused in it (on phones that closes the keyboard the moment it opens).
+        const want = prev ? prev.nextSibling : box.firstChild;
+        if (want !== pane.el) box.insertBefore(pane.el, want);
+        prev = pane.el;
         if (!wasShown) pane.show();
     }
     const n = Math.max(ids.length, 1);
@@ -610,6 +636,9 @@ function renderSidebar() {
         }),
     );
     const aiCount = S.accounts.filter((a) => a.aiActive).length;
+    const loggedIn = S.accounts.filter((a) => !a.loggedOut);
+    $("#startAllJobs").disabled = !loggedIn.some((a) => !a.jobsRunning);
+    $("#stopAllJobs").disabled = !S.accounts.some((a) => a.jobsRunning);
     $("#aiStatus").textContent = aiCount ? `AI on for ${aiCount} of ${S.accounts.length}` : "AI is off";
     const total = S.accounts.reduce((sum, a) => sum + unreadFor(a.id), 0);
     document.title = total ? `(${total}) LLCU` : "LLCU";
@@ -859,6 +888,7 @@ class Pane {
         this.chatInfo = null;
         this.transferText = "";
         this.replyTo = null; // the message being quoted: { id, body, mine }
+        this.selected = null; // select mode: a Set of your message ids picked for deleting
         this.lastThreadAt = (S.threads[this.id] ?? []).find((t) => t.id === peer)?.at ?? 0;
         this.chatsEl?.classList.add("reading");
         this.syncReading();
@@ -907,14 +937,17 @@ class Pane {
         });
         this.sendBtn = h("button", { class: "btn primary send-btn", title: "Send (Enter)", "aria-label": "Send", onclick: () => this.send() }, icon("send", 18));
         this.replyBar = h("div");
+        this.composeEl = h("div", { class: "compose" }, this.input, this.sendBtn);
+        this.selectBar = h("div", { class: "selectbar", hidden: true });
         this.cv.replaceChildren(
             this.cvHead,
             this.cvBanner,
             h("div", { class: "msgs-wrap" }, this.msgsEl, this.jumpBtn),
             this.transferEl,
-            h("div", { class: "footer" }, this.replyBar, h("div", { class: "compose" }, this.input, this.sendBtn)),
+            h("div", { class: "footer" }, this.replyBar, this.composeEl, this.selectBar),
         );
         this.renderReplyBar();
+        this.renderSelectBar();
         this.renderCvHead();
         this.renderMessages(true);
     }
@@ -993,6 +1026,11 @@ class Pane {
 
     renderMessages(toEnd) {
         if (!this.msgsEl) return;
+        if (this.selected) {
+            const still = new Set(this.messages.filter(canManage).map((m) => m.id));
+            for (const id of this.selected) if (!still.has(id)) this.selected.delete(id);
+            this.renderSelectBar();
+        }
         const box = this.msgsEl;
         const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
         const nodes = [];
@@ -1015,6 +1053,18 @@ class Pane {
             // Messages from the same side within 5 minutes stick together as one group.
             const first = !prev || prev.mine !== m.mine || m.at - prev.at > 5 * 60_000;
             const side = m.mine ? "me" : "them";
+            // A deleted message keeps its place, as "Message deleted".
+            if (m.deleted) {
+                nodes.push(
+                    h(
+                        "div",
+                        { class: `mrow ${side} ${first ? "first" : ""}`, "data-id": m.id ?? "" },
+                        h("div", { class: `m ${side} deleted ${first ? "first" : ""}` }, h("span", { class: "del-text" }, icon("block", 13), "Message deleted"), h("small", {}, clock(m.at))),
+                    ),
+                );
+                prev = m;
+                continue;
+            }
             // A quoted message sits on top; tapping it scrolls to the original.
             const quote = m.reply
                 ? h(
@@ -1029,7 +1079,7 @@ class Pane {
                 { class: `m ${side} ${first ? "first" : ""}` },
                 quote,
                 m.body,
-                m.out ? this.outboxStatus(m.out) : h("small", { title: m.mine ? (m.seen ? "Seen" : "Sent") : null }, clock(m.at), m.mine ? icon(m.seen ? "checks" : "check", 13) : null),
+                m.out ? this.outboxStatus(m.out) : h("small", { title: m.mine ? (m.seen ? "Seen" : "Sent") : null }, m.edited ? h("span", { class: "edited", text: "edited" }) : null, clock(m.at), m.mine ? icon(m.seen ? "checks" : "check", 13) : null),
             );
             if (m.out) {
                 bubble.classList.add(m.out.state);
@@ -1041,8 +1091,21 @@ class Pane {
                 : m.out?.state === "failed"
                   ? h("button", { type: "button", class: "mreply show", title: "Discard this message", "aria-label": "Discard this message", onclick: () => this.discardSend(m.out) }, icon("x", 16))
                   : null;
-            const row = h("div", { class: `mrow ${side} ${first ? "first" : ""}`, "data-id": m.id ?? "" }, bubble, quoteBtn);
-            if (m.id) swipeToReply(row, () => this.startReply(m));
+            // Your own messages also get ⋮ (Quote, Edit, Delete, Select). Phones: long-press the bubble.
+            const own = canManage(m);
+            const moreBtn = own ? h("button", { type: "button", class: "mreply", title: "More", "aria-label": "Message options", onclick: (e) => this.messageMenu(e.currentTarget, m) }, icon("more", 16)) : null;
+            const row = h("div", { class: `mrow ${side} ${first ? "first" : ""}`, "data-id": m.id ?? "" }, bubble, quoteBtn, moreBtn);
+            if (this.selected) {
+                // Select mode: tap your messages to pick them; nothing else reacts.
+                if (own) {
+                    row.classList.add("selectable");
+                    if (this.selected.has(m.id)) row.classList.add("selected");
+                    row.addEventListener("click", (e) => (e.preventDefault(), e.stopPropagation(), this.toggleSelect(m.id)), true);
+                }
+            } else if (m.id) {
+                swipeToReply(row, () => this.startReply(m));
+                bubble.addEventListener("contextmenu", (e) => (e.preventDefault(), this.messageMenu(bubble, m)));
+            }
             nodes.push(row);
             prev = m;
         }
@@ -1121,6 +1184,58 @@ class Pane {
     outboxStatus(out) {
         if (out.state === "failed") return h("small", { class: "fail" }, icon("alert", 13), "Not sent · tap to retry");
         return h("small", { title: out.state === "sent" ? "Sent" : "Sending…" }, clock(out.at), icon(out.state === "sent" ? "check" : "clock", 13));
+    }
+
+    // ---- your messages: edit, delete, select several ----
+
+    // ⋮ on a message (or long-press / right-click). Other people's messages only get Quote.
+    messageMenu(anchor, m) {
+        const items = [];
+        if (!this.input?.disabled) items.push({ label: "Quote", icon: "reply", onClick: () => this.startReply(m) });
+        if (canManage(m)) {
+            items.push(
+                { label: "Edit", icon: "edit", onClick: () => editMessageDialog(this, m) },
+                { label: "Select", icon: "select", onClick: () => this.startSelect(m.id) },
+                "-",
+                { label: "Delete", icon: "trash", danger: true, onClick: () => deleteMessagesDialog(this, [m.id]) },
+            );
+        }
+        if (items.length) openMenu(anchor, items);
+    }
+
+    startSelect(id) {
+        this.cancelReply();
+        this.selected = new Set(id ? [id] : []);
+        this.renderSelectBar();
+        this.renderMessages(false);
+    }
+
+    toggleSelect(id) {
+        if (this.selected.has(id)) this.selected.delete(id);
+        else this.selected.add(id);
+        this.renderSelectBar();
+        this.renderMessages(false);
+    }
+
+    stopSelect() {
+        this.selected = null;
+        this.renderSelectBar();
+        this.renderMessages(false);
+    }
+
+    // In select mode the message box is swapped for "3 selected · Cancel · Delete".
+    renderSelectBar() {
+        if (!this.selectBar) return;
+        const on = Boolean(this.selected);
+        this.selectBar.hidden = !on;
+        this.composeEl.hidden = on;
+        if (!on) return this.selectBar.replaceChildren();
+        const n = this.selected.size;
+        this.selectBar.replaceChildren(
+            h("span", { class: "sel-count", text: n ? `${n} selected` : "Tap your messages to select them" }),
+            h("button", { type: "button", class: "btn sm", text: "Cancel", onclick: () => this.stopSelect() }),
+            h("button", { type: "button", class: "btn sm danger", disabled: !n, onclick: () => deleteMessagesDialog(this, [...this.selected]) }, icon("trash", 14), n ? `Delete ${n}` : "Delete"),
+        );
     }
 
     // ---- quoting a message ----
@@ -1554,6 +1669,64 @@ function removeAccountDialog(acc) {
             },
         ],
     });
+}
+
+// Your own, already-sent, not-deleted text messages can be edited / deleted.
+const canManage = (m) => Boolean(m.id && m.mine && !m.social && !m.deleted && !m.out);
+
+// Delete one or several of your messages: asks once. They then show as "Message deleted".
+function deleteMessagesDialog(pane, ids) {
+    const peer = pane.peer;
+    const n = ids.length;
+    openDialog({
+        title: n > 1 ? `Delete ${n} messages?` : "Delete this message?",
+        sub: `They're deleted for ${pane.peerName} too, and show as "Message deleted". This can't be undone.`,
+        actions: [
+            { label: "Cancel", onClick: (close) => close() },
+            {
+                label: n > 1 ? `Delete ${n}` : "Delete",
+                kind: "danger",
+                onClick: async (close) => {
+                    const r = await api(`/accounts/${pane.id}/chat/${encodeURIComponent(peer)}/delete`, { method: "POST", body: { ids } });
+                    close();
+                    if (r.failed.length) toast(`${r.deleted.length} deleted, ${r.failed.length} failed: ${r.failed[0].error}`, "err");
+                    else toast(n > 1 ? `${n} messages deleted` : "Message deleted");
+                    if (pane.peer !== peer) return;
+                    if (pane.selected) pane.stopSelect();
+                    pane.loadMessages(false);
+                },
+            },
+        ],
+    });
+}
+
+// Edit one of your messages.
+function editMessageDialog(pane, m) {
+    const peer = pane.peer;
+    const text = h("textarea", { rows: 4, maxlength: 2000, value: m.body });
+    openDialog({
+        title: "Edit message",
+        sub: `${pane.peerName} sees the new text (Lagos Life may show it as edited).`,
+        body: [text],
+        actions: [
+            { label: "Cancel", onClick: (close) => close() },
+            {
+                label: "Save",
+                kind: "primary",
+                onClick: async (close) => {
+                    const body = text.value.trim();
+                    if (!body) throw new Error("Type the new text (or delete the message instead)");
+                    if (body === m.body) return close();
+                    await api(`/accounts/${pane.id}/chat/${encodeURIComponent(peer)}/edit`, { method: "POST", body: { id: m.id, body } });
+                    close();
+                    toast("Message edited");
+                    if (pane.peer === peer) pane.loadMessages(false);
+                },
+            },
+        ],
+    });
+    text.focus();
+    text.setSelectionRange(text.value.length, text.value.length);
 }
 
 // The "Block" button in a chat: asks once, then blocks them in Lagos Life and takes the chat off the list.
