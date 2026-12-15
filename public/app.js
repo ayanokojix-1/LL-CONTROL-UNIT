@@ -864,7 +864,7 @@ class Pane {
                               "div",
                               { class: "body" },
                               h("div", { class: "top" }, h("span", { class: "who", text: t.username }), h("span", { class: "time", text: shortTime(t.at) })),
-                              h("div", { class: "bot" }, h("span", { class: "prev", text: preview }), pill, t.unread ? h("span", { class: "badge", text: t.unread }) : null),
+                              h("div", { class: "bot" }, isTypingTo(this.id, t.id) ? h("span", { class: "prev typing", text: "typing…" }) : h("span", { class: "prev", text: preview }), pill, t.unread ? h("span", { class: "badge", text: t.unread }) : null),
                           ),
                       );
                   })
@@ -997,11 +997,12 @@ class Pane {
             pill = h("span", { class: `pill ${lead ? STAGE_PILL[lead.stage]?.[1] ?? "ok" : "ok"}`, text: lead ? STAGE_PILL[lead.stage]?.[0] ?? "AI on" : "AI on" });
             aiBtn = btn("", "pause", "Pause AI", (e) => busy(e.currentTarget, () => this.setAI(false)));
         }
-        const sub = [thread?.online ? "online" : null, lead?.package ? `order: ${sizeLabel(lead.package)}` : null].filter(Boolean).join(" · ");
+        const typing = isTypingTo(this.id, this.peer);
+        const sub = [typing ? "typing…" : thread?.online ? "online" : null, lead?.package ? `order: ${sizeLabel(lead.package)}` : null].filter(Boolean).join(" · ");
         this.cvHead.replaceChildren(
             h("button", { class: "icon-btn back", title: "Back", "aria-label": "Back to chats", onclick: () => this.closeChat() }, icon("back", 20)),
             avatar(this.peerName, thread?.online ? "online" : ""),
-            h("div", { class: "who" }, h("b", { text: this.peerName }), h("span", { class: thread?.online ? "on" : "", text: sub })),
+            h("div", { class: "who" }, h("b", { text: this.peerName }), h("span", { class: typing ? "on typing" : thread?.online ? "on" : "", text: sub })),
             h(
                 "div",
                 { class: "cv-actions" },
@@ -2049,6 +2050,24 @@ function connectEvents() {
         if (event.done) toast(event.text, event.error ? "err" : "");
     });
     on("notify", notify);
+    on("typing", ({ account, peer, on }) => setTyping(account, peer, on));
+}
+
+// ---- "typing…" ----
+// Who is typing to which account: "account:peer" -> timer. While someone types, the game repeats
+// "typing" every 4s, so 8s with no news means they stopped (or the stop signal got lost).
+const typingNow = new Map();
+const isTypingTo = (account, peer) => typingNow.has(`${account}:${peer}`);
+function setTyping(account, peer, on) {
+    const key = `${account}:${peer}`;
+    const was = typingNow.has(key);
+    clearTimeout(typingNow.get(key));
+    if (on) typingNow.set(key, setTimeout(() => setTyping(account, peer, false), 8_000));
+    else typingNow.delete(key);
+    if (was === on) return; // nothing to redraw
+    const pane = panes.get(account);
+    pane?.renderThreads();
+    if (pane?.peer === peer) pane.renderCvHead();
 }
 
 // The dot at the bottom of the sidebar: green while live updates flow, amber while reconnecting.
