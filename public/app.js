@@ -175,12 +175,21 @@ function pressAndHold(el, onHold) {
 const hasMouse = () => window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 
 // Calls our own server. Throws an Error with a readable message on failure.
+// Loads (GET) give up after 30s, so a stuck connection (e.g. a phone switching networks) can't leave
+// the page waiting forever. Actions (POST) have no limit: a big coin transfer can take minutes.
 async function api(path, { method = "GET", body } = {}) {
-    const res = await fetch(`/api${path}`, {
-        method,
-        headers: method === "GET" ? {} : { "content-type": "application/json", "x-llcu": "1" },
-        body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    let res;
+    try {
+        res = await fetch(`/api${path}`, {
+            method,
+            headers: method === "GET" ? {} : { "content-type": "application/json", "x-llcu": "1" },
+            body: body === undefined ? undefined : JSON.stringify(body),
+            signal: method === "GET" && AbortSignal.timeout ? AbortSignal.timeout(30_000) : undefined,
+        });
+    } catch (err) {
+        if (err.name === "TimeoutError") throw new Error("LLCU took too long to answer (30s). Check your connection.");
+        throw err;
+    }
     const data = await res.json().catch(() => ({}));
     if (res.status === 401 && path !== "/login") {
         showLogin();
@@ -724,6 +733,8 @@ class Pane {
         this.transferText = "";
         this.timers = [];
         this.loadToken = 0;
+        this.loadsRunning = 0; // chat reloads in progress (any cause): the ⟳ button spins meanwhile
+        this.spinUntil = 0; // ...and for at least a moment, so a fast reload is still visible
         // Messages you sent from this page that Lagos Life hasn't shown back yet:
         // [{ peer, body, reply, state: "sending" | "sent" | "failed", knownIds }]
         this.outbox = [];
@@ -853,7 +864,7 @@ class Pane {
         this.renderConversation();
         if (this.peer) this.loadMessages(true);
         // Safety net: reload the open chat now and then, in case a live update was missed.
-        this.timers.push(setInterval(() => this.peer && this.loadMessages(false), 20_000));
+        this.timers.push(setInterval(() => this.peer && this.loadMessages(false, { quiet: true }), 20_000));
         return this.chatsEl;
     }
 
@@ -1046,6 +1057,7 @@ class Pane {
             h(
                 "div",
                 { class: "cv-actions" },
+                h("button", { type: "button", class: `icon-btn refresh-chat ${this.isSpinning() ? "spinning" : ""}`, title: "Refresh chat", "aria-label": "Refresh chat", disabled: this.refreshing, onclick: () => this.refreshChat() }, icon("refresh", 17)),
                 pill,
                 aiBtn,
                 btn("", "wallet", "Send coins", () => sendCoinsDialog(this), { disabled: acc?.loggedOut || blocked }),
@@ -1066,9 +1078,15 @@ class Pane {
     }
 
     // Loads the open chat's messages. `toEnd`: scroll to the newest message.
-    async loadMessages(toEnd) {
+    // throwErrors: for the Refresh button, which shows the error instead.
+    // quiet: don't spin the ⟳ button (the 20s background check, and retries after the first reload).
+    async loadMessages(toEnd, { throwErrors = false, quiet = false } = {}) {
         const peer = this.peer;
         const token = ++this.loadToken;
+        if (!quiet) {
+            this.loadsRunning++;
+            this.showSpin();
+        }
         try {
             const data = await api(`/accounts/${this.id}/chat/${encodeURIComponent(peer)}`);
             if (token !== this.loadToken || peer !== this.peer) return; // another chat was opened meanwhile
@@ -1079,7 +1097,54 @@ class Pane {
             this.renderCvHead();
             this.renderMessages(toEnd);
         } catch (err) {
+            if (throwErrors) throw err;
             if (token === this.loadToken && this.msgsEl && !this.messages.length) this.msgsEl.replaceChildren(h("div", { class: "list-note", text: err.message }));
+        } finally {
+            if (!quiet) {
+                this.loadsRunning--;
+                this.syncSpin();
+            }
+        }
+    }
+
+    // The ⟳ button spins when the chat reloads because something happened: your Refresh, a new message,
+    // a send, the AI or jobs writing. At least 0.8s, so you notice even a quick reload. The 20s background
+    // check and the follow-up retries are quiet, so it doesn't spin non-stop on a slow connection.
+    isSpinning() {
+        return this.refreshing || this.loadsRunning > 0 || Date.now() < this.spinUntil;
+    }
+
+    showSpin() {
+        this.spinUntil = Math.max(this.spinUntil, Date.now() + 800);
+        this.syncSpin();
+    }
+
+    // Puts the spinning look on the button (without redrawing the header), and takes it off once done.
+    syncSpin() {
+        const spinning = this.isSpinning();
+        this.cvHead?.querySelector(".refresh-chat")?.classList.toggle("spinning", spinning);
+        clearTimeout(this.spinTimer);
+        if (spinning && !this.refreshing && this.loadsRunning === 0) this.spinTimer = setTimeout(() => this.syncSpin(), this.spinUntil - Date.now() + 10);
+    }
+
+    // The ⟳ button in the chat header: if the chat looks wrong, load it again from Lagos Life,
+    // plus the chat list. Your messages that were already sent are taken from Lagos Life too.
+    async refreshChat() {
+        const peer = this.peer;
+        if (!peer || this.refreshing) return;
+        this.refreshing = true; // the header can redraw meanwhile, so the spinning state lives here
+        this.renderCvHead();
+        try {
+            clearTimeout(this.reloadSoon);
+            this.outbox = this.outbox.filter((o) => o.peer !== peer || o.state !== "sent"); // keep "sending…" and failed ones
+            await Promise.all([this.loadMessages(true, { throwErrors: true }), loadThreads(this.id)]);
+            if (this.peer === peer) toast("Chat refreshed");
+        } catch (err) {
+            toast(`Couldn't refresh: ${err.message}`, "err");
+        } finally {
+            this.refreshing = false;
+            if (this.cvHead) this.renderCvHead();
+            this.syncSpin();
         }
     }
 
@@ -1151,7 +1216,7 @@ class Pane {
                 : m.out?.state === "failed"
                   ? h("button", { type: "button", class: "mreply show", title: "Discard this message", "aria-label": "Discard this message", onclick: () => this.discardSend(m.out) }, icon("x", 16))
                   : null;
-            // The message menu (Quote, plus Edit / Delete / Select on your own): PC = left-click the bubble,
+            // The message menu (Quote, plus Edit / Delete / Select on your own): PC = right-click the bubble,
             // phone = press and hold it.
             const own = canManage(m);
             const row = h("div", { class: `mrow ${side} ${first ? "first" : ""}`, "data-id": m.id ?? "" }, bubble, quoteBtn);
@@ -1166,10 +1231,10 @@ class Pane {
                 swipeToReply(row, () => this.startReply(m));
                 bubble.classList.add("has-menu");
                 pressAndHold(bubble, () => this.messageMenu(bubble, m));
-                bubble.addEventListener("click", (e) => {
-                    if (!hasMouse() || e.button !== 0) return;
-                    if (String(window.getSelection?.() ?? "")) return; // you were selecting text to copy
-                    e.stopPropagation(); // keeps the menu from closing straight away
+                // PC: right-click opens our menu instead of the browser's (pressAndHold already blocks it).
+                bubble.addEventListener("contextmenu", (e) => {
+                    if (!hasMouse()) return;
+                    e.stopPropagation();
                     this.messageMenu(bubble, m);
                 });
             }
@@ -1226,7 +1291,7 @@ class Pane {
     async reloadAfterSend(out, tries = 0) {
         if (this.peer !== out.peer) return;
         clearTimeout(this.reloadSoon); // this load covers the reload the "chat" event would do
-        await this.loadMessages(false);
+        await this.loadMessages(false, { quiet: tries > 0 });
         const stillWaiting = this.outbox.includes(out); // pruneOutbox() drops it once Lagos Life shows it
         if (stillWaiting && tries < 4 && this.peer === out.peer) setTimeout(() => this.reloadAfterSend(out, tries + 1), [800, 1500, 3000, 5000][tries]);
     }
@@ -1277,7 +1342,7 @@ class Pane {
 
     // ---- your messages: edit, delete, select several ----
 
-    // A message's menu (left-click on PC, press and hold on phones). Other people's messages only get Quote.
+    // A message's menu (right-click on PC, press and hold on phones). Other people's messages only get Quote.
     messageMenu(anchor, m) {
         const items = [];
         if (!this.input?.disabled) items.push({ label: "Quote", icon: "reply", onClick: () => this.startReply(m) });
@@ -1398,7 +1463,7 @@ class Pane {
     // is in it. Lagos Life's chat can be a moment behind its inbox, so one reload isn't always enough.
     async catchUp(at, tries = 0) {
         const peer = this.peer;
-        await this.loadMessages(false);
+        await this.loadMessages(false, { quiet: tries > 0 });
         if (peer !== this.peer || tries >= 5) return; // another chat was opened, or give up (the 20s refresh is still there)
         const newest = this.messages.reduce((max, m) => Math.max(max, m.at ?? 0), 0);
         if (newest < at) setTimeout(() => this.peer === peer && this.catchUp(at, tries + 1), 1500);
@@ -1409,6 +1474,7 @@ class Pane {
     onLiveMessage(peer, m) {
         if (peer !== this.peer || !this.chatInfo) return;
         if (!this.messages.some((x) => x.id === m.id)) {
+            this.showSpin(); // something new came in
             this.messages = [...this.messages, m].sort((a, b) => a.at - b.at);
             if (m.mine) this.pruneOutbox(peer);
             this.renderMessages(false);
