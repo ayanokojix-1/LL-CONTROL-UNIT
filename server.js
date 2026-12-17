@@ -9,7 +9,7 @@ import { DEFAULT_SYSTEM, priceList } from "./lib/ai/prompt.js";
 import { TOOL_INFO } from "./lib/ai/tools.js";
 import { testGeminiKey } from "./lib/ai/turn.js";
 import { testMailbox } from "./lib/mail.js";
-import { applySettings, keyFor, loadSettings, publicSettings, settings } from "./lib/settings.js";
+import { applySettings, inAllJobs, keyFor, loadSettings, publicSettings, settings } from "./lib/settings.js";
 import { log } from "./lib/util.js";
 
 // LLCU: the website + its API. One password (ADMIN_PASSWORD) protects everything.
@@ -349,11 +349,11 @@ app.get(
 
 // ---- jobs ----
 
-// The sidebar's "Start all jobs" / "Stop all jobs": every logged-in account at once.
+// The sidebar's "Start all jobs" / "Stop all jobs": every account switched on in Settings → Jobs.
 app.post(
     "/api/jobs/start-all",
     handle(() => {
-        const started = registry.all().filter((acc) => !acc.doc.loggedOut && !(acc.jobs.running && !acc.jobs.stopping));
+        const started = registry.all().filter((acc) => inAllJobs(acc.id) && !acc.doc.loggedOut && !(acc.jobs.running && !acc.jobs.stopping));
         for (const acc of started) acc.jobs.start();
         return { ok: true, started: started.length };
     }),
@@ -361,7 +361,7 @@ app.post(
 app.post(
     "/api/jobs/stop-all",
     handle(() => {
-        const stopped = registry.all().filter((acc) => acc.jobs.running && !acc.jobs.stopping);
+        const stopped = registry.all().filter((acc) => inAllJobs(acc.id) && acc.jobs.running && !acc.jobs.stopping);
         for (const acc of stopped) acc.jobs.stop();
         return { ok: true, stopped: stopped.length };
     }),

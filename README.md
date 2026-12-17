@@ -5,7 +5,7 @@ Several Lagos Life accounts in one browser tab, without running the game. For ev
 - **Chats**: a full chat client (inbox, messages, search players, start new chats).
 - **AI** (optional, Gemini): answers customers, sends your account details, checks the Kuda alert, pays out. **Customers always pay first** (no 10B starter any more).
 - **Jobs**: LL-AUTO-SELL's job poster and first messages, unchanged.
-- **Send coins**: a button in any chat (split into 100B transfers, two-step codes handled).
+- **Send coins**: a button in any chat (split into ₦1T transfers, two-step codes handled).
 - **Notifications** for new messages on any account, plus **split view** on big screens.
 
 ## Run it on your PC
@@ -48,7 +48,7 @@ Everything else is typed into the website, not `.env`: Lagos Life logins, transf
 
 - When it's on, it replies to every chat **by default**. Use **⏸ Pause AI** in a chat to take over, then **▶ Resume AI** to hand it back. Resume can tell it what you did meanwhile.
 - When the AI is switched on, it only takes conversations that start **after** that moment. It doesn't suddenly answer everyone from before.
-- Order flow: price list → they name a size → account details (sent by code) → they pay and give their full name → Kuda alert checked → coins sent in 100B parts.
+- Order flow: price list → they name a size → account details (sent by code) → they pay and give their full name → Kuda alert checked → coins sent in ₦1T parts.
 - Pay-first policy: if someone asks you to send first or half first, the AI stays kind but firm, and suggests starting with the smallest package (10b for ₦100).
 - Prices live in `lib/config.js` (`PACKAGES`). The prompt fills them in through `{{PRICE_LIST}}`.
 - Anything it can't handle goes to **Needs you** (a badge in the sidebar, plus a notification), and the customer is pointed to your WhatsApp.

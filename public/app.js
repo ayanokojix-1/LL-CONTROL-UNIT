@@ -135,6 +135,45 @@ function swipeToReply(el, onReply) {
     el.addEventListener("touchcancel", end);
 }
 
+// Phones: pressing and holding a message for half a second opens its menu (Quote, Edit, Delete, Select).
+// Moving the finger (scrolling or swiping to quote) cancels it.
+function pressAndHold(el, onHold) {
+    let timer = null;
+    let held = false; // the menu just opened: swallow the tap some phones send when you let go
+    let x0 = 0;
+    let y0 = 0;
+    const cancel = () => (clearTimeout(timer), (timer = null));
+    el.addEventListener("touchstart", (e) => {
+        held = false;
+        if (e.touches.length !== 1) return cancel();
+        x0 = e.touches[0].clientX;
+        y0 = e.touches[0].clientY;
+        cancel();
+        timer = setTimeout(() => {
+            timer = null;
+            held = true;
+            navigator.vibrate?.(15); // a small buzz, like WhatsApp
+            onHold();
+        }, 500);
+    }, { passive: true });
+    el.addEventListener("touchmove", (e) => {
+        if (timer && Math.abs(e.touches[0].clientX - x0) + Math.abs(e.touches[0].clientY - y0) > 10) cancel();
+    }, { passive: true });
+    el.addEventListener("touchend", cancel);
+    el.addEventListener("touchcancel", cancel);
+    // Stops the phone's own long-press popup (text selection / "copy") from opening on top of ours.
+    el.addEventListener("contextmenu", (e) => e.preventDefault());
+    el.addEventListener("click", (e) => {
+        if (!held) return;
+        held = false;
+        e.preventDefault();
+        e.stopPropagation();
+    }, true);
+}
+
+// True on a PC (a mouse that can hover); false on phones and tablets.
+const hasMouse = () => window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+
 // Calls our own server. Throws an Error with a readable message on failure.
 async function api(path, { method = "GET", body } = {}) {
     const res = await fetch(`/api${path}`, {
@@ -227,7 +266,7 @@ async function busy(button, fn) {
     }
 }
 
-// ---- popup menu (the ⋮ buttons) ----
+// ---- popup menu (the ⋮ buttons and the message menu) ----
 // items: [{ label, icon, onClick, danger }] or "-" for a line
 function openMenu(anchor, items) {
     const menu = $("#menu");
@@ -647,9 +686,10 @@ function renderSidebar() {
         }),
     );
     const aiCount = S.accounts.filter((a) => a.aiActive).length;
-    const loggedIn = S.accounts.filter((a) => !a.loggedOut);
-    $("#startAllJobs").disabled = !loggedIn.some((a) => !a.jobsRunning);
-    $("#stopAllJobs").disabled = !S.accounts.some((a) => a.jobsRunning);
+    // Only accounts switched on in Settings → Jobs count for the two buttons.
+    const allowed = S.accounts.filter((a) => !S.settings.allJobsSkip.includes(a.id));
+    $("#startAllJobs").disabled = !allowed.some((a) => !a.loggedOut && !a.jobsRunning);
+    $("#stopAllJobs").disabled = !allowed.some((a) => a.jobsRunning);
     $("#aiStatus").textContent = aiCount ? `AI on for ${aiCount} of ${S.accounts.length}` : "AI is off";
     const total = S.accounts.reduce((sum, a) => sum + unreadFor(a.id), 0);
     document.title = total ? `(${total}) LLCU` : "LLCU";
@@ -1111,10 +1151,10 @@ class Pane {
                 : m.out?.state === "failed"
                   ? h("button", { type: "button", class: "mreply show", title: "Discard this message", "aria-label": "Discard this message", onclick: () => this.discardSend(m.out) }, icon("x", 16))
                   : null;
-            // Your own messages also get ⋮ (Quote, Edit, Delete, Select). Phones: long-press the bubble.
+            // The message menu (Quote, plus Edit / Delete / Select on your own): PC = left-click the bubble,
+            // phone = press and hold it.
             const own = canManage(m);
-            const moreBtn = own ? h("button", { type: "button", class: "mreply", title: "More", "aria-label": "Message options", onclick: (e) => this.messageMenu(e.currentTarget, m) }, icon("more", 16)) : null;
-            const row = h("div", { class: `mrow ${side} ${first ? "first" : ""}`, "data-id": m.id ?? "" }, bubble, quoteBtn, moreBtn);
+            const row = h("div", { class: `mrow ${side} ${first ? "first" : ""}`, "data-id": m.id ?? "" }, bubble, quoteBtn);
             if (this.selected) {
                 // Select mode: tap your messages to pick them; nothing else reacts.
                 if (own) {
@@ -1124,7 +1164,14 @@ class Pane {
                 }
             } else if (m.id) {
                 swipeToReply(row, () => this.startReply(m));
-                bubble.addEventListener("contextmenu", (e) => (e.preventDefault(), this.messageMenu(bubble, m)));
+                bubble.classList.add("has-menu");
+                pressAndHold(bubble, () => this.messageMenu(bubble, m));
+                bubble.addEventListener("click", (e) => {
+                    if (!hasMouse() || e.button !== 0) return;
+                    if (String(window.getSelection?.() ?? "")) return; // you were selecting text to copy
+                    e.stopPropagation(); // keeps the menu from closing straight away
+                    this.messageMenu(bubble, m);
+                });
             }
             nodes.push(row);
             prev = m;
@@ -1167,10 +1214,32 @@ class Pane {
                 out.state = "failed";
                 toast(`Not sent: ${err.message}`, "err");
             }
+            if (out.state === "sent") this.showSentInList(out);
             if (this.peer !== out.peer) return;
             this.renderMessages(false);
-            if (out.state === "sent") this.loadMessages(false); // swaps it for the real message
+            if (out.state === "sent") this.reloadAfterSend(out);
         });
+    }
+
+    // After you send: reload the chat from Lagos Life straight away. Lagos Life sometimes needs a moment
+    // before the new message is in its history, so it reloads again (up to 4 times) until it's there.
+    async reloadAfterSend(out, tries = 0) {
+        if (this.peer !== out.peer) return;
+        clearTimeout(this.reloadSoon); // this load covers the reload the "chat" event would do
+        await this.loadMessages(false);
+        const stillWaiting = this.outbox.includes(out); // pruneOutbox() drops it once Lagos Life shows it
+        if (stillWaiting && tries < 4 && this.peer === out.peer) setTimeout(() => this.reloadAfterSend(out, tries + 1), [800, 1500, 3000, 5000][tries]);
+    }
+
+    // The chat list: your sent message becomes the chat's preview and the chat moves to the top.
+    showSentInList(out) {
+        const list = S.threads[this.id];
+        const t = list?.find((x) => x.id === out.peer);
+        if (!t) return;
+        t.at = Math.max(t.at ?? 0, out.sentAt);
+        t.last = { body: out.body, mine: true };
+        list.sort((a, b) => b.at - a.at);
+        this.renderThreads();
     }
 
     retrySend(out) {
@@ -1208,7 +1277,7 @@ class Pane {
 
     // ---- your messages: edit, delete, select several ----
 
-    // ⋮ on a message (or long-press / right-click). Other people's messages only get Quote.
+    // A message's menu (left-click on PC, press and hold on phones). Other people's messages only get Quote.
     messageMenu(anchor, m) {
         const items = [];
         if (!this.input?.disabled) items.push({ label: "Quote", icon: "reply", onClick: () => this.startReply(m) });
@@ -1744,9 +1813,17 @@ function deleteMessagesDialog(pane, ids) {
 function editMessageDialog(pane, m) {
     const peer = pane.peer;
     const text = h("textarea", { rows: 4, maxlength: 2000, value: m.body });
+    let saveBtn = null;
+    // PC: Enter saves, Shift+Enter makes a new line. Phones: Enter is a new line (tap Save).
+    text.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" || e.shiftKey || e.isComposing || !hasMouse()) return;
+        e.preventDefault();
+        saveBtn ??= text.closest(".dialog")?.querySelector(".dialog-foot .btn.primary");
+        saveBtn?.click();
+    });
     openDialog({
         title: "Edit message",
-        sub: `${pane.peerName} sees the new text (Lagos Life may show it as edited).`,
+        sub: `${pane.peerName} sees the new text (Lagos Life may show it as edited).${hasMouse() ? " Enter saves, Shift+Enter makes a new line." : ""}`,
         body: [text],
         actions: [
             { label: "Cancel", onClick: (close) => close() },
@@ -1805,7 +1882,7 @@ function sendCoinsDialog(pane) {
     let confirmBtn;
     const update = () => {
         const n = parseAmount(amount.value);
-        const parts = n ? Math.ceil(n / 100e9) : 0;
+        const parts = n ? Math.ceil(n / 1e12) : 0; // the game allows at most ₦1T per transfer (MAX_CHUNK in lib/config.js)
         preview.textContent = n ? `${naira(n)} to ${pane.peerName}, in ${parts} transfer${parts > 1 ? "s" : ""}${parts > 1 ? ` (about ${Math.ceil(((parts - 1) * 31) / 60)} min, 31s apart)` : ""}.` : "Type an amount like 50b, 1T or 10,000.";
         preview.className = `banner ${n ? "info" : "warn"}`;
         if (confirmBtn) confirmBtn.textContent = n ? `Send ${naira(n)}` : "Send";
@@ -1877,7 +1954,7 @@ function resumeAiDialog(pane) {
     });
 }
 
-// Global settings: AI, bank, WhatsApp, ignore list, notifications.
+// Global settings: AI, bank, WhatsApp, ignore list, which accounts "all jobs" covers, notifications.
 function settingsDialog() {
     const s = S.settings;
     const ai = s.ai;
@@ -1903,6 +1980,9 @@ function settingsDialog() {
     // Other
     const whatsapp = h("input", { value: s.ownerWhatsapp });
     const ignore = h("textarea", { rows: 2, value: s.ignoreUsers.join(", "), placeholder: "friend1, friend2" });
+
+    // Jobs: one switch per account. On = "Start all jobs" / "Stop all jobs" include it.
+    const allJobsSwitches = S.accounts.map((a) => [a.id, h("input", { type: "checkbox", checked: !s.allJobsSkip.includes(a.id) })]);
 
     // This device
     const sound = h("input", { type: "checkbox", checked: prefs.sound });
@@ -1961,6 +2041,15 @@ function settingsDialog() {
             field("Your WhatsApp number", whatsapp, "Customers are sent here when something breaks."),
             field("People the AI never answers", ignore, "Usernames, separated by commas (friends etc.). Your own LLCU accounts are always skipped."),
         ],
+        jobs: [
+            h("div", { class: "hint", style: "margin-top:12px", text: "Which accounts the sidebar's \"Start all jobs\" and \"Stop all jobs\" buttons include. Switched-off accounts are left alone; you can still start or stop them from their own Jobs tab." }),
+            ...(allJobsSwitches.length
+                ? allJobsSwitches.map(([id, input]) => {
+                      const a = S.accounts.find((x) => x.id === id);
+                      return switchRow(input, a.username, a.loggedOut ? "Logged out" : a.jobsRunning ? "Jobs running now" : null);
+                  })
+                : [h("div", { class: "hint", text: "No accounts yet." })]),
+        ],
         device: [
             h("div", { class: "hint", style: "margin-top:12px", text: "Saved in this browser only, so each phone or PC can be different." }),
             h("label", { text: "Theme" }),
@@ -1970,7 +2059,7 @@ function settingsDialog() {
             switchRow(browserNote, "Browser notifications", "Pop-ups when this tab is in the background."),
         ],
     };
-    const tabList = [["ai", "AI", "bot"], ["bank", "Bank", "bank"], ["help", "People", "users"], ["device", "Device", "bell"]];
+    const tabList = [["ai", "AI", "bot"], ["bank", "Bank", "bank"], ["help", "People", "users"], ["jobs", "Jobs", "play"], ["device", "Device", "bell"]];
     const pageEls = Object.fromEntries(Object.entries(pages).map(([id, nodes]) => [id, h("div", { class: "dpage" }, nodes)]));
     const nav = h("div", { class: "dtabs", role: "tablist" });
     const showPage = (id) => {
@@ -2003,6 +2092,7 @@ function settingsDialog() {
                         bank: { accountDetails: details.value, mail: { user: bankUser.value, password: bankPass.value, host: bankHost.value }, kudaSender: kuda.value },
                         ownerWhatsapp: whatsapp.value,
                         ignoreUsers: ignore.value,
+                        allJobsSkip: allJobsSwitches.filter(([, input]) => !input.checked).map(([id]) => id),
                     };
                     await api("/settings", { method: "POST", body });
                     prefs.sound = sound.checked;
