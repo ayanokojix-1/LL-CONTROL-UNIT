@@ -1335,6 +1335,26 @@ class Pane {
         if (newest < at) setTimeout(() => this.peer === peer && this.catchUp(at, tries + 1), 1500);
     }
 
+    // A message Lagos Life pushed live: into the open chat straight away. One quiet reload a moment
+    // later fills in the rest (seen ticks, deleted/edited marks).
+    onLiveMessage(peer, m) {
+        if (peer !== this.peer || !this.chatInfo) return;
+        if (!this.messages.some((x) => x.id === m.id)) {
+            this.messages = [...this.messages, m].sort((a, b) => a.at - b.at);
+            if (m.mine) this.pruneOutbox(peer);
+            this.renderMessages(false);
+        }
+        this.lastThreadAt = Math.max(this.lastThreadAt, m.at);
+        this.onChatChanged(peer, 1_500);
+    }
+
+    // Something was sent in this chat (by you on another screen, the AI, the jobs, a transfer): reload it.
+    onChatChanged(peer, wait = 300) {
+        if (peer !== this.peer) return;
+        clearTimeout(this.reloadSoon);
+        this.reloadSoon = setTimeout(() => this.peer === peer && this.loadMessages(false), wait);
+    }
+
     onLead(peer, lead) {
         if (peer === this.peer && this.chatInfo) {
             this.chatInfo.lead = lead ? { stage: lead.stage, note: lead.note, aiPaused: lead.aiPaused, package: lead.package } : null;
@@ -2051,6 +2071,23 @@ function connectEvents() {
     });
     on("notify", notify);
     on("typing", ({ account, peer, on }) => setTyping(account, peer, on));
+    // A new message, pushed live: the chat list and the open chat update without waiting for a reload.
+    on("message", ({ account, peer, message }) => {
+        const pane = panes.get(account);
+        if (!message.mine) setTyping(account, peer, false); // they sent it, so they stopped typing
+        const list = S.threads[account];
+        const t = list?.find((x) => x.id === peer);
+        if (t && message.at > t.at) {
+            t.at = message.at;
+            t.last = { body: message.body, mine: message.mine };
+            if (!message.mine && pane?.peer !== peer) t.unread = (t.unread || 0) + 1;
+            list.sort((a, b) => b.at - a.at);
+            pane?.renderThreads();
+            renderSidebar();
+        }
+        pane?.onLiveMessage(peer, message);
+    });
+    on("chat", ({ account, peer }) => panes.get(account)?.onChatChanged(peer));
 }
 
 // ---- "typing…" ----

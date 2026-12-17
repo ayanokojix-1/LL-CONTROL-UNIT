@@ -4,6 +4,7 @@ import { ADMIN_PASSWORD, HOST, PACKAGES, PORT, SESSION_DAYS } from "./lib/config
 import { connectDb, query } from "./lib/db.js";
 import { addClient, closeAll } from "./lib/events.js";
 import { loadAccounts, loginAccount, registry, removeAccount } from "./lib/accounts.js";
+import { slimMessage } from "./lib/chat.js";
 import { DEFAULT_SYSTEM, priceList } from "./lib/ai/prompt.js";
 import { TOOL_INFO } from "./lib/ai/tools.js";
 import { testGeminiKey } from "./lib/ai/turn.js";
@@ -228,17 +229,6 @@ app.get(
 );
 
 // Messages with one person (read straight from Lagos Life), plus the AI's state for that chat.
-const slimMessage = (m) => ({
-    id: m.id,
-    at: m.at,
-    mine: !!m.mine,
-    body: String(m.body ?? ""),
-    social: !!m.social,
-    seen: !!m.seen,
-    money: m.money?.amount ?? null,
-    reply: m.reply ? { id: m.reply.id ?? null, body: String(m.reply.body ?? ""), mine: !!m.reply.mine } : null,
-});
-
 app.get(
     "/api/accounts/:id/chat/:peer",
     handle(async (req) => {
@@ -269,6 +259,7 @@ app.post(
         const reply = req.body?.reply ? String(req.body.reply) : null;
         if (reply && !/^[A-Za-z0-9_-]{1,64}$/.test(reply)) throw new Error("That message can't be quoted");
         await acc.client.send(req.params.peer, body, reply);
+        acc.chat.chatChanged(req.params.peer); // other pages / split views with this chat open
         const lead = acc.leads.get(req.params.peer);
         if (lead) {
             lead.history.push({ at: Date.now(), from: "me", body, intent: "manual" });
